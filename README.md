@@ -269,3 +269,69 @@ cargo test -p skuffen-integration-tests
 Oppsett, manuell testing og kvalitetssjekker ligger i
 [utviklingsguiden](.agent/guides/commands.md).
 Spørsmål, konstruktive tilbakemeldinger, issues og pull requests er velkomne.
+
+## Adminfunksjoner
+
+Operatører kan undersøke lokal tilstand i Skuffen og håndtere kommandoer som
+har stoppet. Adminfunksjonene bruker NATS request-reply, med separat tilgang til
+lesing og skriving. Alle forespørsler krever `utfort_av`: operatørens
+selvoppgitte identifikator, som logges, men ikke brukes til autentisering.
+
+| Subject | Felt i tillegg til `utfort_av` | Hva det gjør |
+| --- | --- | --- |
+| `arkiv.admin.read.command.hent` | `command_id` | Henter én kommando med tilhørende operasjoner. |
+| `arkiv.admin.read.sak.hent` | `key` | Henter det Skuffen har lagret om saken, uten å slå opp i arkivet. |
+| `arkiv.admin.write.retry.commands` | `command_ids` | Slipper de valgte kommandoene inn i ordinær behandling igjen. |
+| `arkiv.admin.write.retry.sak` | `key` | Gjør det samme for stoppet arbeid på én sak. |
+| `arkiv.admin.write.forkast.commands` | `command_ids` | Tar de valgte kommandoene permanent ut av videre behandling. |
+
+`command_id` er en UUID, og `command_ids` er en liste med UUID-er.
+
+```bash
+nats request arkiv.admin.read.command.hent \
+  '{"utfort_av":"navn","command_id":"<UUID>"}'
+```
+
+For saksoppslag sender du én `key` med `type` og `value`. Velg varianten som
+passer ID-en du har, og bytt ut eksempelverdien og `utfort_av`:
+
+```bash
+# clientReference: UUID-en klienten oppga da den ba om å opprette saken
+nats request arkiv.admin.read.sak.hent \
+  '{"utfort_av":"navn","key":{"type":"clientReference","value":"00000000-0000-0000-0000-000000000002"}}'
+
+# arkivId: saksnummeret i arkivet, som tekst
+nats request arkiv.admin.read.sak.hent \
+  '{"utfort_av":"navn","key":{"type":"arkivId","value":"2026/12345"}}'
+```
+
+For å forsøke stoppede kommandoer på en sak på nytt, bruk samme `key` som ved
+saksoppslag. Her brukes saksnummeret (`arkivId`):
+
+```bash
+nats request arkiv.admin.write.retry.sak \
+  '{"utfort_av":"navn","key":{"type":"arkivId","value":"2026/12345"}}'
+```
+
+For å forsøke én bestemt kommando på nytt, send den opprinnelige kommando-ID-en
+i `command_ids`. Feltet er en liste også når du bare sender én ID:
+
+```bash
+nats request arkiv.admin.write.retry.commands \
+  '{"utfort_av":"navn","command_ids":["00000000-0000-0000-0000-000000000001"]}'
+```
+
+- **Retry:** Bruk samme `command_id` etter at årsaken til at arbeidet stoppet er
+  rettet. Retry avvises hvis en berørt sak har en operasjon med status
+  `krever_avklaring`. Svaret `{"status":"Ok","payload":null}` kvitterer for
+  adminhandlingen, ikke for fullført arkivering. Følg de ordinære
+  statushendelsene for utfallet.
+- **Forkasting:** Bruk dette når en kommando ikke skal gjennomføres, for
+  eksempel når den hindrer `AvsluttSak` i å fortsette. Forkasting kan ikke angres,
+  reverserer ikke utført arbeid og gir ingen statushendelse om forkastingen.
+  Skal arbeidet gjøres likevel, må klienten sende en ny kommando.
+
+Se utviklingsguiden for flere eksempler og detaljer om
+[oppslag](.agent/guides/commands.md#admin-read-over-nats),
+[retry](.agent/guides/commands.md#admin-retry-over-nats) og
+[forkasting](.agent/guides/commands.md#admin-forkasting-over-nats).
