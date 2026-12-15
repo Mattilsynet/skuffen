@@ -19,6 +19,7 @@ yanked = "deny"
 # Advisories consciously accepted. Every entry needs a reason and a review date.
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "Vedlikeholdsvarsel uten kjent sikkerhetsfeil. Overgang berører Skuffen, felles responskontrakter, SQLx og GCP-autentisering. Revurderes 2027-02-01." },
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512-backenden i curve25519-dalek 4.x bygges bare med nightly; vi bygger med stable (rust:1.96) uten curve25519_dalek_backend/target-cpu. Kommer via async-nats -> nkeys ^0.4 -> ed25519-dalek 2, og brukes kun til signering med egen nøkkel. Fjernes når async-nats tillater nkeys >=0.5. Revurderes 2027-02-01." },
 ]
 
 [sources]

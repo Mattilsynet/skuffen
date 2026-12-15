@@ -15,6 +15,11 @@ ignore = [
     # <0.38.0; rettelsen krever >=0.39.0. Fjern når SQLx tillater oppgradering
     # eller SQLite aktiveres. cargo-deny har intet unntak og sjekker aktiv graf.
     "RUSTSEC-2026-0459",
+    # Godkjent 2026-12-15: AVX-512-backenden i curve25519-dalek 4.x bygges bare
+    # med nightly; vi bygger med stable uten curve25519_dalek_backend/target-cpu.
+    # Kommer via async-nats -> nkeys ^0.4 -> ed25519-dalek 2, kun signering med
+    # egen nøkkel. Fjernes når async-nats tillater nkeys >=0.5. Revurderes 2027-02-01.
+    "RUSTSEC-2026-0620",
 ]
 informational_warnings = ["unmaintained"] # warn for categories of informational advisories
 severity_threshold = "low" # CVSS severity ("none", "low", "medium", "high", "critical")
