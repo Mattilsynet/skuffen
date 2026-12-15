@@ -219,8 +219,9 @@ settes ikke ved opprettelse.
 | Utgående uten utsending | `R` → **`E`** *(Skuffen)* → `J` *(RPA-robot)* |
 
 **D20.** Begge utgående varianter får `AvventJournalført`: RPA journalfører i begge løp, så uten
-observasjon vet ikke Skuffen at journalposten er ferdig. Polling av `HentJournalpost` hver time,
-terminal ved `J`, med observert `E` skrevet som fakta underveis.
+observasjon vet ikke Skuffen at journalposten er ferdig. Polling av `HentJournalpost` hver time
+det første døgnet, deretter én gang i døgnet, terminal ved `J`, med observert `E` skrevet som
+fakta underveis.
 
 **D21.** Utgående journalposter avskrives aldri. Kun inngående avskrives (`TE`).
 

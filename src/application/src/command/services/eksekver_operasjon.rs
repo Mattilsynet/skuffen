@@ -26,8 +26,21 @@ enum Utfall {
     /// Skriv observerte fakta og prøv igjen senere.
     PollIgjen {
         oppdatering: Faktaoppdatering,
-        om: Duration,
     },
+}
+
+const DOGN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// RPA journalfører innen timen. Står journalposten fortsatt uten `J` etter et
+/// døgn med polling, venter den på noe utenfor arkivets normale løp, og da
+/// gir det ingenting å spørre oftere enn én gang i døgnet.
+pub(crate) fn neste_poll_om(poll_intervall: Duration, attempt_no: i32) -> Duration {
+    let forsok_forste_dogn = DOGN.as_millis() / poll_intervall.as_millis().max(1);
+    if u128::try_from(attempt_no).unwrap_or(0) < forsok_forste_dogn {
+        poll_intervall
+    } else {
+        DOGN
+    }
 }
 
 /// Skriveoperasjoner går i to faser (SKU-0016 R4): `klar → sendt` commites før
@@ -225,7 +238,8 @@ impl EksekverOperasjonService {
                 self.publiser(op, Operasjonshendelse::Ok, attempt_no, "Utført.", None)
                     .await?;
             }
-            Ok(Utfall::PollIgjen { oppdatering, om }) => {
+            Ok(Utfall::PollIgjen { oppdatering }) => {
+                let om = neste_poll_om(self.poll_intervall, attempt_no);
                 let neste = chrono::Utc::now()
                     + chrono::Duration::from_std(om).unwrap_or(chrono::Duration::hours(1));
                 // Poller mot RPA og kan vente i timer. Uten denne er ventingen
@@ -577,11 +591,9 @@ impl EksekverOperasjonService {
                     journalpost_id,
                     tilstand: JournalpostTilstand::Ekspedert,
                 },
-                om: self.poll_intervall,
             }),
             _ => Ok(Utfall::PollIgjen {
                 oppdatering: Faktaoppdatering::Ingen,
-                om: self.poll_intervall,
             }),
         }
     }

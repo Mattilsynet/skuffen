@@ -690,6 +690,17 @@ async fn recoverable_arkivfeil_gir_retry_ikke_terminal_feil() {
     );
 }
 
+#[test]
+fn journalstatus_polles_hver_time_det_forste_dognet_og_deretter_daglig() {
+    let time = Duration::from_secs(60 * 60);
+    let dogn = Duration::from_secs(24 * 60 * 60);
+
+    assert_eq!(super::eksekver_operasjon::neste_poll_om(time, 1), time);
+    assert_eq!(super::eksekver_operasjon::neste_poll_om(time, 23), time);
+    assert_eq!(super::eksekver_operasjon::neste_poll_om(time, 24), dogn);
+    assert_eq!(super::eksekver_operasjon::neste_poll_om(time, 1628), dogn);
+}
+
 #[tokio::test]
 async fn avskriving_bruker_journalpostens_sikri_id_og_kildesystem() {
     let Oppsett {

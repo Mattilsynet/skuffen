@@ -92,6 +92,13 @@ Denne guiden beskriver trygge, vanlige bygg-, test- og kvalitetssjekker for `sku
   status stream closes/errors before terminal status. Default timeout is 30s total
   for the full watch run, not per command ID.
 - Use `--timeout-seconds <SECONDS>` to override the total timeout.
+- Elements-test har verken SvarUt-roboten (`F → E`) eller RPA-roboten (`E → J`).
+  Utgående journalposter blir derfor stående i `F`, og `AvventJournalfort` poller
+  timesvis det første døgnet og deretter én gang i døgnet. `AvsluttSak` på samme sak
+  forblir `blokkert`. Dette er forventet i test. Rydd innimellom med admin forkast av
+  både journalpostkommandoen og `AvsluttSak`-kommandoen på saken; forkastes bare
+  journalpostkommandoen, slippes `AvsluttSak` løs og avvises av Sikri fordi
+  journalposten fortsatt står i `F`.
 
 ## Test suites
 
