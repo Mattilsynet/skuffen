@@ -13,6 +13,46 @@
 | Opprett Journalpost Utgående med vedlegg og utsending | Oppretter journalpost av type utgående med vedlegg, sender ut og avskriver. | |
 | Opprett Journalpost Utgående med utsending | Oppretter journalpost av type utgående, sender ut og avskriver. | |
 
+## Synkron arkivering (`arkiv.arkiver_synkront`)
+
+Eget subjekt, samme request wire-typer som `arkiv.arkiver` (SKU-0026). Svarer
+med arkivutfallet i selve request-replyen, uten å gå via
+dekomponering/eksekvering i Postgres:
+
+- Ingen `command_execution`/`operasjon`-persistens, ingen retry, ingen
+  idempotency.
+- En sak refereres med `SakKey::ArkivId`, eller med `SakKey::ClientReference`
+  til en `OpprettSak` tidligere i samme batch. Det finnes intet oppslag mot
+  Skuffens egen tilstand.
+- `Opprett Journalpost Utgående*` avvises alltid: utgående journalposter
+  venter på at RPA setter journalstatus, en ventetid uten øvre grense.
+- Feiler kommando N, er 1..N-1 allerede arkivert i Sikri og rulles ikke
+  tilbake.
+
+Svaret er Skuffens egen `SynkronArkiveringKvittering`, ikke `lib-schemas` sin
+`ArkiveringKvittering` (den flytter dit når det er bekvemt). Ett resultat per
+kommando, med arkivets egne id-er:
+
+```json
+{"Ok":{"resultater":[
+  {"command_id":"…","SakOpprettet":{"client_reference":"…","saksnummer":"2026/900001"}},
+  {"command_id":"…","JournalpostOpprettet":{"client_reference":"…","saksnummer":"2026/900001","journalpost_id":10001}}
+]}}
+```
+
+Ved feil: `feilet_command_id` peker på kommandoen som stoppet batchen (eller
+er `null` hvis feilen ble oppdaget før noen kommando ble forsøkt, f.eks.
+ugyldig payload eller manglende media). `resultater` lister kommandoene som
+allerede lyktes:
+
+```json
+{"Error":{
+  "message":"Batchen stoppet ved kommando 2 (OpprettInngåendeJournalpost): …",
+  "feilet_command_id":"…",
+  "resultater":[{"command_id":"…","SakOpprettet":{"client_reference":"…","saksnummer":"2026/900001"}}]
+}}
+```
+
 ## Kildesystem
 
 `OpprettSak` og alle varianter av opprett journalpost har valgfritt

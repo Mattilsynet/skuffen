@@ -483,7 +483,7 @@ impl DekomponerCommandService {
     }
 }
 
-fn tilgang(tilgjengelighet: &Tilgjengelighet) -> Tilgang {
+pub(crate) fn tilgang(tilgjengelighet: &Tilgjengelighet) -> Tilgang {
     match tilgjengelighet {
         Tilgjengelighet::Offentlig => Tilgang::Offentlig,
         Tilgjengelighet::Skjermet {
@@ -496,7 +496,7 @@ fn tilgang(tilgjengelighet: &Tilgjengelighet) -> Tilgang {
     }
 }
 
-fn korrespondanseparter(command: &OpprettJournalpostCommand) -> Korrespondanseparter {
+pub(crate) fn korrespondanseparter(command: &OpprettJournalpostCommand) -> Korrespondanseparter {
     match command {
         OpprettJournalpostCommand::Inngaende { avsender, .. } => {
             Korrespondanseparter::Avsender(avsender.clone())

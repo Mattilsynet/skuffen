@@ -3,6 +3,7 @@ pub mod eksekver_operasjon;
 pub mod eksekvering_backoff;
 pub mod ingest_command;
 pub mod operasjon_worker;
+pub mod synkron_arkivering;
 pub mod validate_command;
 
 #[cfg(test)]
