@@ -1,6 +1,10 @@
 //! Synkron arkivering: svarer med arkivutfallet i samme request-reply, uten
 //! å gå via `command_execution`/`operasjon`-tabellene (SKU-0016).
 //!
+//! Svaret er saksnummer/journalpost-id fra arkivet for hver kommando
+//! (`Kommandoresultat`), ikke bare command_id-er, slik at klienten slipper å
+//! slå dem opp andre steder.
+//!
 //! Dette er et bevisst trangere løp enn `arkiv.arkiver`:
 //!
 //! - Ingen tilstand materialiseres i Postgres. En sak opprettet tidligere i
@@ -37,6 +41,35 @@ pub struct SynkronFeil {
     pub melding: String,
 }
 
+/// Hva arkivet faktisk svarte for én kommando. `client_reference` er med der
+/// klienten selv satte den, slik at svaret kan knyttes til riktig sak/post
+/// uten et eget oppslag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SynkronUtfall {
+    SakOpprettet {
+        client_reference: Uuid,
+        saksnummer: String,
+    },
+    JournalpostOpprettet {
+        client_reference: Uuid,
+        saksnummer: String,
+        journalpost_id: i32,
+    },
+    SakAvsluttet {
+        saksnummer: String,
+    },
+    SaksansvarligSatt {
+        saksnummer: String,
+    },
+}
+
+/// Resultatet av én kommando i batchen, i innsendt rekkefølge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kommandoresultat {
+    pub command_id: Uuid,
+    pub utfall: SynkronUtfall,
+}
+
 /// Saken slik den er kjent innenfor denne ene synkrone forespørselen.
 #[derive(Debug, Clone)]
 struct SakReferanse {
@@ -56,19 +89,22 @@ impl SynkronArkiveringService {
 
     /// Kjører kommandoene i innsendt rekkefølge og stopper ved første feil.
     ///
-    /// `Ok` bærer command_id-ene i rekkefølge, alle arkivert. `Err` bærer
-    /// command_id-ene som ble arkivert før feilen (kan være tom), og feilen
-    /// selv.
+    /// `Ok` bærer resultatet for hver kommando, i rekkefølge, alle arkivert.
+    /// `Err` bærer resultatene for kommandoene som ble arkivert før feilen
+    /// (kan være tom), og feilen selv.
     pub async fn handle(
         &self,
         commands: Vec<CommandEnvelope<Command>>,
-    ) -> Result<Vec<Uuid>, (Vec<Uuid>, SynkronFeil)> {
+    ) -> Result<Vec<Kommandoresultat>, (Vec<Kommandoresultat>, SynkronFeil)> {
         let mut saker: HashMap<Uuid, SakReferanse> = HashMap::new();
         let mut utforte = Vec::with_capacity(commands.len());
 
         for (posisjon, envelope) in commands.into_iter().enumerate() {
             match self.utfor(&envelope.payload, &mut saker).await {
-                Ok(()) => utforte.push(envelope.command_id),
+                Ok(utfall) => utforte.push(Kommandoresultat {
+                    command_id: envelope.command_id,
+                    utfall,
+                }),
                 Err(melding) => return Err((utforte, SynkronFeil { posisjon, melding })),
             }
         }
@@ -80,7 +116,7 @@ impl SynkronArkiveringService {
         &self,
         command: &Command,
         saker: &mut HashMap<Uuid, SakReferanse>,
-    ) -> Result<(), String> {
+    ) -> Result<SynkronUtfall, String> {
         match command {
             Command::OpprettSak(c) => self.opprett_sak(c, saker).await,
             Command::AvsluttSak(c) => {
@@ -88,6 +124,9 @@ impl SynkronArkiveringService {
                 self.gateway
                     .avslutt_sak(&sak.saksnummer, sak.kildesystem.as_deref())
                     .await
+                    .map(|()| SynkronUtfall::SakAvsluttet {
+                        saksnummer: sak.saksnummer.clone(),
+                    })
                     .map_err(|feil| feil.melding)
             }
             Command::SettSaksansvarlig(c) => {
@@ -100,6 +139,9 @@ impl SynkronArkiveringService {
                         sak.kildesystem.as_deref(),
                     )
                     .await
+                    .map(|()| SynkronUtfall::SaksansvarligSatt {
+                        saksnummer: sak.saksnummer.clone(),
+                    })
                     .map_err(|feil| feil.melding)
             }
             Command::OpprettInngaaendeJournalpost(c) => {
@@ -123,7 +165,7 @@ impl SynkronArkiveringService {
         &self,
         command: &OpprettSakCommand,
         saker: &mut HashMap<Uuid, SakReferanse>,
-    ) -> Result<(), String> {
+    ) -> Result<SynkronUtfall, String> {
         let attributter = SakAttributter {
             sakstittel: command.sakstittel.clone(),
             arkivdel: command.arkivdel,
@@ -143,11 +185,14 @@ impl SynkronArkiveringService {
         saker.insert(
             command.client_reference,
             SakReferanse {
-                saksnummer: resultat.saksnummer,
+                saksnummer: resultat.saksnummer.clone(),
                 kildesystem: command.kildesystem.clone(),
             },
         );
-        Ok(())
+        Ok(SynkronUtfall::SakOpprettet {
+            client_reference: command.client_reference,
+            saksnummer: resultat.saksnummer,
+        })
     }
 
     async fn opprett_journalpost(
@@ -155,7 +200,7 @@ impl SynkronArkiveringService {
         command: &OpprettJournalpostCommand,
         journalposttype: JournalpostType,
         saker: &HashMap<Uuid, SakReferanse>,
-    ) -> Result<(), String> {
+    ) -> Result<SynkronUtfall, String> {
         let felles = command.felles();
         let sak = self.sak_referanse(&felles.sak_key, saker)?;
 
@@ -222,7 +267,11 @@ impl SynkronArkiveringService {
                 .map_err(|feil| feil.melding)?;
         }
 
-        Ok(())
+        Ok(SynkronUtfall::JournalpostOpprettet {
+            client_reference: felles.client_reference,
+            saksnummer: sak.saksnummer.clone(),
+            journalpost_id: resultat.journalpost_id,
+        })
     }
 
     async fn dokument_kilde(

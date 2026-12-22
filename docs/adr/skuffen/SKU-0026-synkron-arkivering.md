@@ -32,11 +32,12 @@ kaller `ArkivGateway` direkte fra kommandoens egne felter. Det materialiserer
 ingen rader i `command_execution`, `operasjon` eller fakta-tabellene, og deler
 kun domenetypene og `ArkivGateway`-porten med det asynkrone løpet.
 
-R2 [6]: Lytteren er `arkiv.arkiver_synkront`, et eget NATS-subjekt med egen
-kvitteringstype-instans av `ArkiveringKvittering` (samme wire-type som
-`arkiv.arkiver`). Mediavalidering før arkivkall er delt kode med
-`CommandListener` (`media_validering`), slik at begge løpene avviser manglende
-opplastet innhold likt.
+R2 [6]: Lytteren er `arkiv.arkiver_synkront`, et eget NATS-subjekt. Requesten
+  bruker de samme wire-typene som `arkiv.arkiver`, men svaret er Skuffens egen
+  `SynkronArkiveringKvittering`, ikke `ArkiveringKvittering` fra `lib-schemas`.
+  Typen flytter til `lib-schemas` når det er bekvemt. Mediavalidering før
+  arkivkall er delt kode med `CommandListener` (`media_validering`), slik at
+  begge løpene avviser manglende opplastet innhold likt.
 
 R3 [6]: En sak kan refereres med `SakKey::ArkivId` direkte, eller med
 `SakKey::ClientReference` til en `OpprettSak` tidligere i samme synkrone
@@ -48,11 +49,16 @@ R4 [6]: `OpprettUtgåendeJournalpost(MedUtsending)` avvises alltid synkront ford
   en ventetid uten øvre grense som ikke er forenlig med at kallet skal svare
   med en gang.
 
-R5 [7]: Feiler kommando N i en synkron batch, er kommando 1..N-1 allerede
-arkivert i Sikri. Det rulles ikke tilbake. Svaret er `ArkiveringKvittering::Error`
-med en tekst som navngir hvilken kommando som feilet og lister command_id-ene
-som allerede ble arkivert, slik at klienten vet hva som gjenstår og ikke
-arkiverer de samme kommandoene på nytt under en annen command_id.
+R5 [7]: Svaret bærer arkivets egne id-er for hver kommando (saksnummer,
+  journalpost-id), ikke bare command_id-en, slik at klienten ikke må slå dem
+  opp andre steder for å få den samme informasjonen tilbake.
+
+R6 [7]: Feiler kommando N i en synkron batch, er kommando 1..N-1 allerede
+arkivert i Sikri. Det rulles ikke tilbake. Svaret er
+`SynkronArkiveringKvittering::Error` med `feilet_command_id` og ett resultat
+per kommando som lyktes før feilen, slik at klienten vet nøyaktig hva som ble
+arkivert og ikke arkiverer de samme kommandoene på nytt under en annen
+command_id.
 
 ## Consequences
 
@@ -71,3 +77,8 @@ sett med kommandoer (ingen utgående journalpost) enn `arkiv.arkiver`, og det
 er en villet begrensning, ikke en midlertidig mangel — utgående journalpost
 kan ikke gjøres synkron uten å enten fjerne RPA-avhengigheten eller love en
 responstid ingen kan garantere.
+
+En egen kvitteringstype utenfor `lib-schemas` er også en bevisst tradeoff:
+ingen klienter kan importere `SynkronArkiveringKvittering` som en delt type
+før den eventuelt flytter dit, så Rust-klienter må definere den selv eller
+lese JSON-en strukturløst inntil videre.

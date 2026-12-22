@@ -5,4 +5,5 @@ pub mod kvittering;
 pub mod media_listener;
 pub mod media_validering;
 pub mod synkron_command_listener;
+pub mod synkron_kvittering;
 pub mod validation_listener;

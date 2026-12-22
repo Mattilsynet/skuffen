@@ -5,6 +5,9 @@
 use crate::command::media::MediaStore;
 use crate::command::nats::kvittering;
 use crate::command::nats::media_validering::validate_media;
+use crate::command::nats::synkron_kvittering::{
+    SynkronArkiveringKvittering, fra_kommandoresultater,
+};
 use crate::command::wire_mapper::map_wire_envelope;
 use crate::http::helse::Helse;
 use crate::nats::client::NatsClient;
@@ -12,7 +15,7 @@ use crate::nats::supervisor::{RESTARTBUDSJETT, TaskSupervisor, tasknavn};
 use application::command::services::synkron_arkivering::SynkronArkiveringService;
 use async_nats::Message;
 use futures::StreamExt;
-use lib_schemas::skuffen::command::commands::{ArkiveringKvittering, Command, CommandSequence};
+use lib_schemas::skuffen::command::commands::{Command, CommandSequence};
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, Span, error, info};
 
@@ -103,8 +106,12 @@ impl SynkronCommandListener {
             .await;
     }
 
-    async fn arkiver_synkront(&self, payload: &[u8]) -> ArkiveringKvittering {
-        let avvist = |message: String| ArkiveringKvittering::Error { message };
+    async fn arkiver_synkront(&self, payload: &[u8]) -> SynkronArkiveringKvittering {
+        let avvist = |message: String| SynkronArkiveringKvittering::Error {
+            message,
+            feilet_command_id: None,
+            resultater: Vec::new(),
+        };
 
         let commands: Vec<lib_schemas::skuffen::command::commands::CommandEnvelope<Command>> =
             match serde_json::from_slice(payload) {
@@ -122,6 +129,10 @@ impl SynkronCommandListener {
         let navn: Vec<&'static str> = commands
             .iter()
             .map(|envelope| kvittering::kommandonavn(&envelope.payload))
+            .collect();
+        let command_ids: Vec<uuid::Uuid> = commands
+            .iter()
+            .map(|envelope| envelope.command_id)
             .collect();
 
         match validate_media(self.media_store.as_ref(), &commands).await {
@@ -150,13 +161,17 @@ impl SynkronCommandListener {
         let commands: Vec<_> = sequence.into_iter().map(map_wire_envelope).collect();
 
         match self.service.handle(commands).await {
-            Ok(command_ids) => {
-                Span::current().record("command_ids", tracing::field::debug(&command_ids));
+            Ok(resultater) => {
+                let utforte_ider: Vec<uuid::Uuid> =
+                    resultater.iter().map(|r| r.command_id).collect();
+                Span::current().record("command_ids", tracing::field::debug(&utforte_ider));
                 info!(
                     command_count,
                     "synkron kommandobatch arkivert: {command_count} kommandoer"
                 );
-                ArkiveringKvittering::Ok { command_ids }
+                SynkronArkiveringKvittering::Ok {
+                    resultater: fra_kommandoresultater(resultater),
+                }
             }
             Err((utforte, feil)) => {
                 error!(
@@ -165,41 +180,21 @@ impl SynkronCommandListener {
                     arsak = %feil.melding,
                     "synkron kommandobatch stoppet"
                 );
-                avvist(synkron_feilmelding(
-                    &utforte,
-                    feil.posisjon,
-                    &feil.melding,
-                    &navn,
-                ))
+                let feilet_command_id = command_ids.get(feil.posisjon).copied();
+                SynkronArkiveringKvittering::Error {
+                    message: synkron_feilmelding(&feil.posisjon, &feil.melding, &navn),
+                    feilet_command_id,
+                    resultater: fra_kommandoresultater(utforte),
+                }
             }
         }
     }
 }
 
-fn synkron_feilmelding(
-    utforte: &[uuid::Uuid],
-    posisjon: usize,
-    melding: &str,
-    navn: &[&str],
-) -> String {
-    let kommandonavn = navn.get(posisjon).copied().unwrap_or("ukjent kommando");
-    let utfort_setning = match utforte {
-        [] => "Ingen kommandoer ble arkivert.".to_string(),
-        ider => {
-            let liste = ider
-                .iter()
-                .map(uuid::Uuid::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "De {} foregående kommandoen(e) er allerede arkivert og rulles ikke tilbake: {liste}.",
-                ider.len()
-            )
-        }
-    };
-
+fn synkron_feilmelding(posisjon: &usize, melding: &str, navn: &[&str]) -> String {
+    let kommandonavn = navn.get(*posisjon).copied().unwrap_or("ukjent kommando");
     format!(
-        "Batchen stoppet ved kommando {} ({kommandonavn}): {melding} {utfort_setning}",
+        "Batchen stoppet ved kommando {} ({kommandonavn}): {melding}",
         posisjon + 1
     )
 }

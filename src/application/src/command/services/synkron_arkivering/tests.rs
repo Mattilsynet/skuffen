@@ -20,7 +20,7 @@ use crate::command::{
 };
 use domain::eksekvering::html_template::TemplateFelt;
 
-use super::SynkronArkiveringService;
+use super::{Kommandoresultat, SynkronArkiveringService, SynkronUtfall};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kall {
@@ -187,15 +187,23 @@ fn tjeneste(gateway: FakeGateway) -> SynkronArkiveringService {
     SynkronArkiveringService::new(Box::new(gateway), Box::new(FakeRender))
 }
 
-fn internt_notat_envelope(sak_key: SakKey) -> CommandEnvelope<Command> {
-    test_fixtures::envelope(test_fixtures::internt_notat(sak_key))
+fn internt_notat_envelope(sak_key: SakKey) -> (CommandEnvelope<Command>, Uuid) {
+    let envelope = test_fixtures::envelope(test_fixtures::internt_notat(sak_key));
+    let Command::OpprettInterntNotatJournalpost(OpprettJournalpostCommand::InterntNotat { felles }) =
+        &envelope.payload
+    else {
+        unreachable!("fixturen lager alltid et internt notat");
+    };
+    let client_reference = felles.client_reference;
+    (envelope, client_reference)
 }
 
-fn inngaende_envelope(sak_key: SakKey) -> CommandEnvelope<Command> {
-    test_fixtures::envelope(Command::OpprettInngaaendeJournalpost(
+fn inngaende_envelope(sak_key: SakKey) -> (CommandEnvelope<Command>, Uuid) {
+    let client_reference = Uuid::new_v4();
+    let envelope = test_fixtures::envelope(Command::OpprettInngaaendeJournalpost(
         OpprettJournalpostCommand::Inngaende {
             felles: JournalpostCommon {
-                client_reference: Uuid::new_v4(),
+                client_reference,
                 tittel: "Inngående journalpost".to_string(),
                 dokument_dato: "2025-01-01".to_string(),
                 saksbehandler: "Z12345".to_string(),
@@ -217,7 +225,8 @@ fn inngaende_envelope(sak_key: SakKey) -> CommandEnvelope<Command> {
                 parttype: Parttype::Person,
             },
         },
-    ))
+    ));
+    (envelope, client_reference)
 }
 
 fn opprett_sak_envelope() -> (CommandEnvelope<Command>, Uuid) {
@@ -244,9 +253,10 @@ fn opprett_sak_envelope() -> (CommandEnvelope<Command>, Uuid) {
 async fn opprett_sak_og_internt_notat_arkiveres_synkront_og_umiddelbart() {
     let gateway = FakeGateway::default();
     let tjeneste = tjeneste(gateway.clone());
-    let (sak_envelope, client_reference) = opprett_sak_envelope();
+    let (sak_envelope, sak_client_reference) = opprett_sak_envelope();
     let sak_command_id = sak_envelope.command_id;
-    let notat_envelope = internt_notat_envelope(SakKey::ClientReference(client_reference));
+    let (notat_envelope, notat_client_reference) =
+        internt_notat_envelope(SakKey::ClientReference(sak_client_reference));
     let notat_command_id = notat_envelope.command_id;
 
     let resultat = tjeneste
@@ -254,7 +264,26 @@ async fn opprett_sak_og_internt_notat_arkiveres_synkront_og_umiddelbart() {
         .await
         .expect("begge kommandoene skal lykkes");
 
-    assert_eq!(resultat, vec![sak_command_id, notat_command_id]);
+    assert_eq!(
+        resultat,
+        vec![
+            Kommandoresultat {
+                command_id: sak_command_id,
+                utfall: SynkronUtfall::SakOpprettet {
+                    client_reference: sak_client_reference,
+                    saksnummer: "2026/000001".to_string(),
+                },
+            },
+            Kommandoresultat {
+                command_id: notat_command_id,
+                utfall: SynkronUtfall::JournalpostOpprettet {
+                    client_reference: notat_client_reference,
+                    saksnummer: "2026/000001".to_string(),
+                    journalpost_id: 10_001,
+                },
+            },
+        ]
+    );
     assert_eq!(
         gateway.kall(),
         vec![
@@ -274,14 +303,26 @@ async fn opprett_sak_og_internt_notat_arkiveres_synkront_og_umiddelbart() {
 async fn inngaende_journalpost_journalfores_og_avskrives_i_samme_kall() {
     let gateway = FakeGateway::default();
     let tjeneste = tjeneste(gateway.clone());
-    let envelope = inngaende_envelope(SakKey::ArkivId("2026/000002".to_string()));
+    let (envelope, client_reference) =
+        inngaende_envelope(SakKey::ArkivId("2026/000002".to_string()));
+    let command_id = envelope.command_id;
 
     let resultat = tjeneste
         .handle(vec![envelope])
         .await
         .expect("inngående journalpost skal lykkes synkront");
 
-    assert_eq!(resultat.len(), 1);
+    assert_eq!(
+        resultat,
+        vec![Kommandoresultat {
+            command_id,
+            utfall: SynkronUtfall::JournalpostOpprettet {
+                client_reference,
+                saksnummer: "2026/000002".to_string(),
+                journalpost_id: 10_001,
+            },
+        }]
+    );
     assert_eq!(
         gateway.kall(),
         vec![
@@ -344,7 +385,7 @@ async fn utgaaende_journalpost_avvises_umiddelbart() {
 #[tokio::test]
 async fn ukjent_client_reference_i_batchen_feiler_med_en_gang() {
     let tjeneste = tjeneste(FakeGateway::default());
-    let envelope = internt_notat_envelope(SakKey::ClientReference(Uuid::new_v4()));
+    let (envelope, _) = internt_notat_envelope(SakKey::ClientReference(Uuid::new_v4()));
 
     let (utforte, feil) = tjeneste
         .handle(vec![envelope])
@@ -362,16 +403,25 @@ async fn feil_midt_i_batchen_rapporterer_hva_som_allerede_er_arkivert() {
         saksnummer: "2026/000001".to_string(),
     });
     let tjeneste = tjeneste(gateway);
-    let (sak_envelope, client_reference) = opprett_sak_envelope();
+    let (sak_envelope, sak_client_reference) = opprett_sak_envelope();
     let sak_command_id = sak_envelope.command_id;
-    let notat_envelope = internt_notat_envelope(SakKey::ClientReference(client_reference));
+    let (notat_envelope, _) = internt_notat_envelope(SakKey::ClientReference(sak_client_reference));
 
     let (utforte, feil) = tjeneste
         .handle(vec![sak_envelope, notat_envelope])
         .await
         .expect_err("andre kommando skal feile");
 
-    assert_eq!(utforte, vec![sak_command_id]);
+    assert_eq!(
+        utforte,
+        vec![Kommandoresultat {
+            command_id: sak_command_id,
+            utfall: SynkronUtfall::SakOpprettet {
+                client_reference: sak_client_reference,
+                saksnummer: "2026/000001".to_string(),
+            },
+        }]
+    );
     assert_eq!(feil.posisjon, 1);
     assert_eq!(feil.melding, "syntetisk testfeil");
 }
