@@ -22,9 +22,10 @@ pub mod tasknavn {
     pub const ADMIN_LISTENER: &str = "admin_listener";
     pub const DEKOMPONERING_LISTENER: &str = "dekomponering_listener";
     pub const EXECUTION_WORKER: &str = "execution_worker";
+    pub const SYNKRON_COMMAND_LISTENER: &str = "synkron_command_listener";
 
     /// Alle tasks som kjører under supervisor.
-    pub const ALLE: [&str; 8] = [
+    pub const ALLE: [&str; 9] = [
         QUERY_LISTENER,
         READY_REPLIER,
         MEDIA_LISTENER,
@@ -33,6 +34,7 @@ pub mod tasknavn {
         ADMIN_LISTENER,
         DEKOMPONERING_LISTENER,
         EXECUTION_WORKER,
+        SYNKRON_COMMAND_LISTENER,
     ];
 }
 

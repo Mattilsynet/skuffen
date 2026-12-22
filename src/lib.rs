@@ -78,6 +78,13 @@ pub async fn run() -> anyhow::Result<()> {
     );
     let media_nats = runtime.nats.clone();
     let media_store = runtime.media_store.clone();
+    let synkron_command_listener = infrastructure::bootstrap::build_synkron_command_listener(
+        runtime.nats.clone(),
+        runtime.media_store.clone(),
+        runtime.use_fake_sikri,
+        helse.clone(),
+        shutdown.clone(),
+    )?;
     let (eksekvering_listener, eksekvering_worker) =
         infrastructure::bootstrap::build_eksekvering_components(
             runtime.nats.clone(),
@@ -184,6 +191,17 @@ pub async fn run() -> anyhow::Result<()> {
                 .run()
                 .await
                 .context("execution listener failed")
+        },
+    );
+    spawn_named_task(
+        &mut tasks,
+        "synkron_command_listener",
+        TaskCriticality::Critical,
+        async move {
+            synkron_command_listener
+                .run()
+                .await
+                .context("synkron command listener failed")
         },
     );
     spawn_named_task(&mut tasks, "execution_worker", TaskCriticality::Degraded, {

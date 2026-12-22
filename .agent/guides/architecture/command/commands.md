@@ -13,6 +13,22 @@
 | Opprett Journalpost Utgående med vedlegg og utsending | Oppretter journalpost av type utgående med vedlegg, sender ut og avskriver. | |
 | Opprett Journalpost Utgående med utsending | Oppretter journalpost av type utgående, sender ut og avskriver. | |
 
+## Synkron arkivering (`arkiv.arkiver_synkront`)
+
+Eget subjekt, samme wire-typer som `arkiv.arkiver` (SKU-0026). Svarer med
+arkivutfallet i selve request-replyen, uten å gå via dekomponering/eksekvering
+i Postgres:
+
+- Ingen `command_execution`/`operasjon`-persistens, ingen retry, ingen
+  idempotency.
+- En sak refereres med `SakKey::ArkivId`, eller med `SakKey::ClientReference`
+  til en `OpprettSak` tidligere i samme batch. Det finnes intet oppslag mot
+  Skuffens egen tilstand.
+- `Opprett Journalpost Utgående*` avvises alltid: utgående journalposter
+  venter på at RPA setter journalstatus, en ventetid uten øvre grense.
+- Feiler kommando N, er 1..N-1 allerede arkivert i Sikri og rulles ikke
+  tilbake. Svaret lister command_id-ene som allerede ble arkivert.
+
 ## Kildesystem
 
 `OpprettSak` og alle varianter av opprett journalpost har valgfritt

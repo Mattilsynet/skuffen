@@ -188,6 +188,39 @@ pub fn build_command_listener(
     CommandListener::new(nats, command_service, media_store, helse, shutdown)
 }
 
+/// Synkron arkivering går direkte mot arkivet uten å materialisere state i
+/// Postgres (se `application::command::services::synkron_arkivering`), så
+/// konstruksjonen trenger verken `db_pool` eller en dispatcher.
+pub fn build_synkron_command_listener(
+    nats: NatsClient,
+    media_store: std::sync::Arc<ObjectStoreMediaStore>,
+    use_fake_sikri: bool,
+    helse: Helse,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<crate::command::nats::synkron_command_listener::SynkronCommandListener> {
+    use application::command::services::synkron_arkivering::SynkronArkiveringService;
+
+    let service = SynkronArkiveringService::new(
+        arkiv_gateway(use_fake_sikri, media_store.clone()),
+        Box::new(
+            crate::command::adapter::media_render_operasjon::MediaRenderOperasjon::new(
+                media_store.clone(),
+                dokument_renderer()?,
+            ),
+        ),
+    );
+
+    Ok(
+        crate::command::nats::synkron_command_listener::SynkronCommandListener::new(
+            nats,
+            service,
+            media_store,
+            helse,
+            shutdown,
+        ),
+    )
+}
+
 /// Admin read, retry og forkast deler én listener. Revalidering ved retry går
 /// gjennom den ordinære validatoren; eneste forskjell er meldings-id-en på
 /// ready-publiseringen, så en tidligere levering av samme kommando ikke

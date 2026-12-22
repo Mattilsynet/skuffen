@@ -4,6 +4,7 @@
 
 Subjects and flows:
 - `arkiv.arkiver` (NATS core): receives command batch, reply required as `ArkiveringKvittering` (`Ok.command_ids` or `Error.message`)
+- `arkiv.arkiver_synkront` (NATS core): synchronous archiving (SKU-0026). Same wire types and reply shape as `arkiv.arkiver`, but executes directly against `ArkivGateway` with no `command_execution`/`operasjon` persistence, no retry, and no idempotency. Rejects outgoing journalposts (they depend on RPA). Stops at the first failing command and reports which command_ids already landed in Sikri.
 - `arkiv.arkiver.media.begin` (NATS core): starts a media upload session
 - `arkiv.arkiver.media.receiver.<receiver_id>.session.<session_id>.chunk.<index>` and `.commit` (NATS core): receiver-bound media upload traffic
 - `arkiv.request.sak.hent` (NATS core): read/query request-reply for sak
