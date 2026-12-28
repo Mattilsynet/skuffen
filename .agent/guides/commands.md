@@ -100,6 +100,33 @@ Denne guiden beskriver trygge, vanlige bygg-, test- og kvalitetssjekker for `sku
   journalpostkommandoen, slippes `AvsluttSak` løs og avvises av Sikri fordi
   journalposten fortsatt står i `F`.
 
+## Deployed smoke tests
+
+`integration-tests/tests/deployed_smoke.rs` sender kommandoer fra lokal maskin via
+NATS til en deployed Skuffen (typisk dev), som går videre til Sikri. Testene er
+synkrone: de sender, venter på terminal status og leser tilbake resultatet. De er
+`#[ignore]`, så vanlig `cargo test` og CI treffer aldri et eksternt miljø.
+
+```bash
+cargo test -p skuffen-integration-tests --test deployed_smoke -- --ignored --nocapture
+```
+
+- Tilkobling som i `skuffen-manual`: `nats context` (navn via
+  `SKUFFEN_E2E_NATS_CONTEXT`, ellers aktiv context), deretter `NATS_URL` og
+  `APP_NATS_CREDENTIALS` (`.env` leses), deretter `nats://127.0.0.1:4222`.
+  Mål-URL skrives ut (uten credentials) ved oppstart.
+- `SIKRI_SAKSBEHANDLER_ID` og `SIKRI_SAKSBEHANDLER_ENHET` må være satt.
+- Dekning: `ready` (`skuffen.ready`), `opprett_sak_fullfores_og_kan_leses`
+  (`OpprettSak`, terminal `Fullfort` med saksnummer, query på
+  `arkiv.request.sak.hent`) og `journalpost_med_bytes_dokument_fullfores`
+  (mediaopplasting, `OpprettSak` + `OpprettInterntNotatJournalpost`, terminal
+  `Fullfort` med `journalpost_id` og dokumentreferanse).
+- Hver kjøring oppretter nye saker i målmiljøets Sikri med tittel
+  `Skuffen smoke test <uuid>`. Disse ryddes ikke automatisk. Testene sender
+  ikke `AvsluttSak`, HTML-template eller skjermede objekter.
+- Tilkoblingskoden er bevisst duplisert fra `skuffen-manual` for å holde
+  testene frittstående.
+
 ## Test suites
 
 - All tests: `cargo test --workspace`
